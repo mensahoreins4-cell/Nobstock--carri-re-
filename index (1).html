@@ -1,0 +1,154 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Nobstock Carrière</title>
+<style>
+:root{color-scheme:light;--bg:#eef1f0;--card:#fff;--ink:#14231f;--line:#cfd8d5;--acc:#0b6b57}
+@media(prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#0f1715;--card:#18231f;--ink:#e6efec;--line:#2e3d38;--acc:#5fd0b4}}
+*{box-sizing:border-box}body{margin:0;padding:14px;background:var(--bg);color:var(--ink);font:16px/1.45 system-ui,sans-serif;max-width:640px;margin:auto}
+h1{background:#0b6b57;color:#fff;padding:14px;border-radius:14px;font-size:1.4rem;margin:0 0 10px}h2{font-size:1.1rem;margin:18px 0 8px}
+.box{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px;margin-bottom:8px}
+input,select,button{font:inherit;width:100%;min-height:46px;padding:8px;margin-bottom:8px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--ink)}
+button{border-color:var(--acc);color:var(--acc);font-weight:600}
+#message{position:sticky;top:0;font-weight:600}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<h1>Nobstock Carrière</h1>
+<div id="message" role="status"></div>
+
+<form id="connexion" class="box" hidden>
+<input name="email" type="email" placeholder="E-mail" required>
+<input name="mdp" type="password" placeholder="Mot de passe (8 caractères minimum)" minlength="8" required>
+<button value="entrer">Se connecter</button>
+<button value="creer">Créer un compte</button>
+</form>
+
+<form id="carriere" class="box" hidden>
+<p><strong>Propriétaire :</strong> créez votre carrière.<br><strong>Employé :</strong> ne créez rien. Demandez au propriétaire d’ajouter votre e-mail, puis actualisez.</p>
+<input name="nom" placeholder="Nom de la carrière" required>
+<button>Créer ma carrière</button>
+</form>
+
+<main id="appli" hidden>
+<div class="box" id="resume"></div>
+<button id="actualiser">Actualiser</button>
+<h2>Stock</h2><div id="stock"></div>
+
+<h2>Bon de sortie</h2>
+<form id="bon" class="box">
+<select name="p" class="prod"></select><input name="q" type="number" step="any" min="0.001" placeholder="Quantité" required><select name="u" class="unite"></select>
+<input name="immat" placeholder="Immatriculation" required><input name="chauffeur" placeholder="Chauffeur" required><input name="client" placeholder="Client" required>
+<input name="paye" type="number" min="0" step="1" placeholder="Montant payé (F CFA)" required>
+<button>Enregistrer la sortie</button>
+</form>
+
+<h2>Production</h2>
+<form id="production" class="box"><select name="p" class="prod"></select><input name="q" type="number" step="any" min="0.001" placeholder="Quantité produite" required><select name="u" class="unite"></select><button>Ajouter au stock</button></form>
+
+<h2>Bons et crédits</h2><div id="bons"></div>
+
+<h2>Engins et carburant</h2>
+<form id="engin" class="box">
+<select name="engin"><option>Concasseur</option><option>Pelle</option><option>Camion</option></select>
+<input name="l" type="number" min="0" step="any" placeholder="Gasoil (litres)"><input name="h" type="number" min="0" step="any" placeholder="Heures de travail"><input name="panne" placeholder="Panne (si besoin)">
+<button>Enregistrer</button>
+</form>
+<div id="engins"></div>
+
+<div id="patron">
+<h2>Réglages du propriétaire</h2>
+<form id="conv" class="box"><label>Tonnes par m³<input name="m3" type="number" step="any" min="0.01" required></label><label>Tonnes par camion<input name="cam" type="number" step="any" min="0.01" required></label><button>Enregistrer</button></form>
+<form id="employe" class="box"><input name="email" type="email" placeholder="E-mail de l’employé" required><button>Ajouter l’employé</button></form>
+<div class="box"><strong>Abonnement : 500 F CFA par mois</strong><br>Envoyez 500 F par Celtiis Cash au 01 48 23 44 16 (MENSAH Bienvenue Dossou), puis la référence à ce numéro.</div>
+</div>
+<button id="sortir">Se déconnecter</button>
+</main>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.1/dist/umd/supabase.js"></script>
+<script>
+const sb=supabase.createClient('https://apuxkbjlqhnukbxjfjyq.supabase.co','sb_publishable_7jPNUQaaIBq3jBTMGTHR0g_K3DtARze');
+const $=id=>document.getElementById(id);
+const el=(t,x)=>{const e=document.createElement(t);if(x!=null)e.textContent=x;return e};
+const dire=t=>$('message').textContent=t;
+const nb=n=>(+n).toLocaleString('fr-FR',{maximumFractionDigits:2});
+const auj=d=>new Date(d).toDateString()===new Date().toDateString();
+const somme=(l,f)=>l.reduce((s,x)=>s+f(x),0);
+let M,P=[],patron=false;
+async function faire(q){const {data,error}=await q;if(error){dire('Erreur : '+error.message);throw error}return data}
+function ecran(id){['connexion','carriere','appli'].forEach(x=>$(x).hidden=x!==id)}
+async function charger(){
+ const {data:{session}}=await sb.auth.getSession();
+ if(!session)return ecran('connexion');
+ const mags=await faire(sb.from('magasins').select('*').order('cree_le'));
+ if(!mags.length)return ecran('carriere');
+ M=mags[0];patron=M.proprietaire_id===session.user.id;
+ const [p,bons,eng,prod]=await Promise.all([
+  faire(sb.from('produits').select('*').eq('magasin_id',M.id).order('nom')),
+  faire(sb.from('bons_sortie').select('*,paiements(montant,cree_le)').eq('magasin_id',M.id).order('cree_le',{ascending:false}).limit(1000)),
+  faire(sb.from('suivi_engins').select('*').eq('magasin_id',M.id).order('cree_le',{ascending:false}).limit(10)),
+  faire(sb.from('mouvements').select('quantite,cree_le,produits!inner(magasin_id)').eq('produits.magasin_id',M.id).eq('type','entree').gte('cree_le',new Date(new Date().setHours(0,0,0,0)).toISOString()))
+ ]);
+ P=p;ecran('appli');$('patron').hidden=!patron;
+ const paye=b=>somme(b.paiements,x=>x.montant),du=b=>b.annule_le?0:b.montant-paye(b);
+ const annules=somme(bons.filter(b=>b.annule_le&&auj(b.annule_le)),b=>+b.quantite);
+ $('resume').replaceChildren(...[
+  'Production du jour : '+nb(Math.max(0,somme(prod,x=>+x.quantite)-annules))+' t',
+  'Sorties du jour : '+nb(somme(bons.filter(b=>!b.annule_le&&auj(b.cree_le)),b=>+b.quantite))+' t',
+  'Encaissé aujourd’hui : '+nb(somme(bons.flatMap(b=>b.paiements).filter(x=>auj(x.cree_le)),x=>x.montant))+' F',
+  'Crédits à recevoir : '+nb(somme(bons,du))+' F'].map(t=>el('div',t)));
+ $('stock').replaceChildren(...P.map(x=>{
+  const c=el('div');c.className='box';
+  c.append(el('div',x.nom+' : '+nb(x.quantite)+' t'+(+x.quantite<=+x.seuil_alerte?' ⚠️ stock bas':'')),el('small',nb(x.prix_vente)+' F la tonne'));
+  if(patron)[['prix_vente','Prix par tonne (F)'],['seuil_alerte','Seuil d’alerte (t)']].forEach(([k,t])=>{
+   const l=el('label',t),i=el('input');i.type='number';i.min=0;i.value=+x[k];
+   i.onchange=async()=>{await faire(sb.from('produits').update({[k]:+i.value}).eq('id',x.id));charger()};l.append(i);c.append(l);
+  });
+  return c;
+ }));
+ document.querySelectorAll('.prod').forEach(s=>{const v=s.value;s.replaceChildren(...P.map(x=>new Option(x.nom,x.id)));if(v)s.value=v});
+ $('bons').replaceChildren(...bons.filter((b,i)=>i<20||du(b)>0).map(b=>{
+  const c=el('div');c.className='box';
+  c.append(el('strong',(b.annule_le?'ANNULÉ · ':'')+b.client+' · '+nb(b.quantite)+' t'),el('div',(P.find(x=>x.id===b.produit_id)||{}).nom+' · '+b.immat+' · '+b.chauffeur),el('div',new Date(b.cree_le).toLocaleString('fr-FR')),el('div','Montant '+nb(b.montant)+' F, reste '+nb(du(b))+' F'));
+  if(du(b)>0){const i=el('input'),x=el('button','Enregistrer un paiement');i.type='number';i.min=1;i.placeholder='Montant reçu';
+   x.onclick=async()=>{await faire(sb.rpc('payer_bon',{p_bon:b.id,p_montant:+i.value}));dire('Paiement enregistré.');charger()};c.append(i,x)}
+  if(patron&&!b.annule_le){const a=el('button','Annuler ce bon');let sur=false;
+   a.onclick=async()=>{if(!sur){sur=true;a.textContent='Confirmer l’annulation';return}await faire(sb.rpc('annuler_bon',{p_bon:b.id}));charger()};c.append(a)}
+  return c;
+ }));
+ $('engins').replaceChildren(...eng.map(x=>{const c=el('div',new Date(x.cree_le).toLocaleDateString('fr-FR')+' · '+x.engin+' · '+nb(x.gasoil_litres)+' L · '+nb(x.heures)+' h'+(x.panne?' · Panne : '+x.panne:''));c.className='box';return c}));
+ $('conv').elements.m3.value=M.tonnes_m3;$('conv').elements.cam.value=M.tonnes_camion;
+}
+const tonnes=f=>+(f.q.value*(f.u.value==='m³'?M.tonnes_m3:f.u.value==='camion'?M.tonnes_camion:1)).toFixed(3);
+document.querySelectorAll('.unite').forEach(s=>['tonne','m³','camion'].forEach(u=>s.add(new Option(u))));
+function envoyer(id,action,ok){
+ $(id).onsubmit=async ev=>{
+  ev.preventDefault();const form=ev.target,bouton=ev.submitter;bouton.disabled=true;dire('Patientez…');
+  try{const m=await action(form.elements,bouton);form.reset();await charger();dire(m||ok)}catch(e){if(!$('message').textContent.startsWith('Erreur'))dire('Erreur : vérifiez votre connexion.')}
+  bouton.disabled=false;
+ };
+}
+envoyer('connexion',async(f,b)=>{
+ const c={email:f.email.value,password:f.mdp.value};
+ if(b.value==='entrer'){await faire(sb.auth.signInWithPassword(c));return''}
+ const d=await faire(sb.auth.signUp({...c,options:{emailRedirectTo:location.origin+location.pathname}}));
+ return d.session?'Compte créé.':'Ouvrez l’e-mail de confirmation, puis connectez-vous.';
+},'');
+envoyer('carriere',async f=>{
+ const m=await faire(sb.from('magasins').insert({nom:f.nom.value.trim()}).select().single());
+ await faire(sb.from('produits').insert(['Sable','Gravier 5/15','Gravier 15/25','Moellons'].map(nom=>({magasin_id:m.id,nom,seuil_alerte:20}))));
+},'Carrière créée. Fixez vos prix en bas de la section Stock.');
+envoyer('bon',async f=>{await faire(sb.rpc('creer_bon',{p_produit:f.p.value,p_quantite:tonnes(f),p_immat:f.immat.value,p_chauffeur:f.chauffeur.value,p_client:f.client.value,p_paye:+f.paye.value}))},'Sortie enregistrée.');
+envoyer('production',async f=>{await faire(sb.from('mouvements').insert({produit_id:f.p.value,type:'entree',quantite:tonnes(f)}))},'Production ajoutée.');
+envoyer('engin',async f=>{await faire(sb.from('suivi_engins').insert({magasin_id:M.id,engin:f.engin.value,gasoil_litres:+f.l.value,heures:+f.h.value,panne:f.panne.value||null}))},'Enregistré.');
+envoyer('conv',async f=>{await faire(sb.from('magasins').update({tonnes_m3:+f.m3.value,tonnes_camion:+f.cam.value}).eq('id',M.id))},'Conversions enregistrées.');
+envoyer('employe',async f=>{await faire(sb.rpc('ajouter_employe',{p_magasin:M.id,p_email:f.email.value}))},'Employé ajouté.');
+$('actualiser').onclick=()=>charger();
+$('sortir').onclick=async()=>{await sb.auth.signOut();location.reload()};
+charger();
+</script>
+</body>
+</html>
